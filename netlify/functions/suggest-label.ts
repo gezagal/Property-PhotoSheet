@@ -101,8 +101,13 @@ export default async function handler(request: Request): Promise<Response> {
   }
 
   if (!openAiResponse.ok) {
+    if (openAiResponse.status === 401) {
+      return jsonResponse({
+        error: 'Az OpenAI elutasította a hitelesítést (HTTP 401). Ellenőrizd az OPENAI_API_KEY szerveroldali beállítását, majd helyben indítsd újra a fejlesztői szervert, Netlify-on pedig készíts új deployt.',
+      }, 502);
+    }
     return jsonResponse(
-      { error: `Az OpenAI feliratjavaslata sikertelen (HTTP ${openAiResponse.status}).` },
+      { error: `Az OpenAI képelemzése sikertelen (HTTP ${openAiResponse.status}).` },
       502,
     );
   }

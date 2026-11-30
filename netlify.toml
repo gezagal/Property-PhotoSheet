@@ -14,7 +14,22 @@
   [headers.values]
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
-    Permissions-Policy = "camera=(self)"
+    Permissions-Policy = "camera=(self), geolocation=(self)"
+
+[[redirects]]
+  from = "/api/geocode-address"
+  to = "/.netlify/functions/geocode-address"
+  status = 200
+
+[[redirects]]
+  from = "/api/lookup-hrsz"
+  to = "/.netlify/functions/lookup-hrsz"
+  status = 200
+
+[[redirects]]
+  from = "/api/reverse-geocode"
+  to = "/.netlify/functions/reverse-geocode"
+  status = 200
 
 [[redirects]]
   from = "/*"

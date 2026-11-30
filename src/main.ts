@@ -13,6 +13,14 @@ import {
 import { buildPdf, formatAddress } from './pdf';
 import { prepareImage } from './images';
 import {
+  getCurrentCoordinates,
+  geocodeAddress,
+  readPhotoCoordinates,
+  reverseGeocode,
+  type Coordinates,
+} from './geolocation';
+import { lookupHrsz, type HrszCandidate } from './hrsz';
+import {
   loadCustomLabels,
   loadLocal,
   loadTemplates,
@@ -50,13 +58,20 @@ function byId<T extends HTMLElement>(id: string): T {
 }
 
 const addressInput = byId<HTMLInputElement>('address');
+const useCurrentLocationButton = byId<HTMLButtonElement>('useCurrentLocation');
+const usePhotoLocationButton = byId<HTMLButtonElement>('usePhotoLocation');
 const hrszInput = byId<HTMLInputElement>('hrsz');
+const hrszCandidatesSelect = byId<HTMLSelectElement>('hrszCandidates');
 const photoInput = byId<HTMLInputElement>('photoInput');
 const sessionInput = byId<HTMLInputElement>('sessionInput');
 const photoList = byId('photoList');
 const miniPreview = byId('miniPreview');
 const statusElement = byId('status');
 const toast = byId('toast');
+const requiredPhotoToast = byId('requiredPhotoToast');
+byId('acknowledgeRequiredPhotos').addEventListener('click', () => {
+  requiredPhotoToast.hidden = true;
+});
 const previewDialog = byId<HTMLDialogElement>('previewDialog');
 const previewPages = byId('previewPages');
 const orderDialog = byId<HTMLDialogElement>('orderDialog');
@@ -83,6 +98,16 @@ const loadingProgress = byId('loadingProgress');
 const loadingTitle = byId('loadingTitle');
 const photoUploadCard = byId('photoUploadCard');
 const dropZone = byId<HTMLButtonElement>('pickPhotos');
+const openCameraButton = byId<HTMLButtonElement>('openCamera');
+const cameraDialog = byId<HTMLDialogElement>('cameraDialog');
+const cameraPreview = byId<HTMLVideoElement>('cameraPreview');
+const cameraStatus = byId('cameraStatus');
+const cameraPhotos = byId('cameraPhotos');
+const capturePhotoButton = byId<HTMLButtonElement>('capturePhoto');
+const restartCameraButton = byId<HTMLButtonElement>('restartCamera');
+const checkRequiredButton = byId<HTMLButtonElement>('checkRequiredPhotos');
+const cancelRequiredButton = byId<HTMLButtonElement>('cancelRequiredCheck');
+const requiredCheckStatus = byId('requiredCheckStatus');
 const togglePhotoUploadButton = byId<HTMLButtonElement>('togglePhotoUpload');
 const scrollToTopButton = byId<HTMLButtonElement>('scrollToTop');
 const scrollToBottomButton = byId<HTMLButtonElement>('scrollToBottom');
@@ -110,6 +135,17 @@ let orderAutoScrollSpeed = 0;
 let deferredInstall: BeforeInstallPromptEvent | null = null;
 let lockedScrollPosition = 0;
 let suggestingCaptions = false;
+let resolvingLocation = false;
+let resolvingAddressHrsz = false;
+let hrszCandidates: HrszCandidate[] = [];
+let hrszGpsAccuracy = 0;
+let hrszLookupSource: 'GPS' | 'cím' = 'GPS';
+let addressLookupGeneration = 0;
+let cameraStream: MediaStream | null = null;
+let cameraGeneration = 0;
+let cameraWakeLock: WakeLockSentinel | null = null;
+let requiredCheckController: AbortController | null = null;
+let lastCheckedPhotoIds: string[] | null = null;
 
 const ORDER_AUTO_SCROLL_ZONE = 140;
 const ORDER_AUTO_SCROLL_MAX_SPEED = 22;
@@ -235,6 +271,7 @@ function updatePageScrollButtons(): void {
 function renderPhotoUploadSection(): void {
   photoUploadCard.classList.toggle('collapsed', !photoUploadExpanded);
   dropZone.hidden = !photoUploadExpanded;
+  openCameraButton.hidden = !photoUploadExpanded;
   togglePhotoUploadButton.setAttribute('aria-expanded', String(photoUploadExpanded));
   byId('photoUploadToggleLabel').textContent = photoUploadExpanded ? 'Összecsukás' : 'Kinyitás';
 }
@@ -286,6 +323,15 @@ function safeSession(value: unknown, fallbackTemplates: PhotoTemplates = templat
       id: typeof item.id === 'string' && item.id ? item.id : createPhotoId(),
       dataUrl: item.dataUrl,
       caption: typeof item.caption === 'string' ? item.caption.slice(0, 160) : '',
+      ...(item.location &&
+      Number.isFinite(item.location.latitude) &&
+      item.location.latitude >= -90 &&
+      item.location.latitude <= 90 &&
+      Number.isFinite(item.location.longitude) &&
+      item.location.longitude >= -180 &&
+      item.location.longitude <= 180
+        ? { location: item.location }
+        : {}),
     };
   });
 
@@ -349,6 +395,7 @@ function updateStatus(): void {
   saveSessionButton.disabled = !addressInput.value.trim() || !hrszInput.value.trim();
   openOrderEditorButton.disabled = photos.length < 2;
   clearPhotosButton.disabled = photos.length === 0;
+  updateLocationButtons();
   requestAnimationFrame(updatePageScrollButtons);
 }
 
@@ -620,6 +667,12 @@ function renderPhotos(): void {
   });
   updateSelectedPhotoCount();
   updateAiSuggestionsAvailability();
+  renderCameraPhotos();
+  if (lastCheckedPhotoIds && (lastCheckedPhotoIds.length !== photos.length ||
+    lastCheckedPhotoIds.some((id, index) => photos[index]?.id !== id))) {
+    lastCheckedPhotoIds = null;
+    requiredCheckStatus.textContent = 'A fotólista megváltozott; indítsd újra a villanyóra ellenőrzését.';
+  }
 
   for (const [index, photo] of photos.entries()) {
     const row = document.createElement('article');
@@ -1001,12 +1054,24 @@ async function addFiles(files: FileList | File[]): Promise<void> {
   }
 
   let failed = 0;
+  let gpsReadFailures = 0;
   showLoadingOverlay(0, imageFiles.length);
 
   try {
     for (const [index, file] of imageFiles.entries()) {
       try {
-        photos.push({ id: createPhotoId(), dataUrl: await resizeImage(file), caption: '' });
+        let location: Awaited<ReturnType<typeof readPhotoCoordinates>> = null;
+        try {
+          location = await readPhotoCoordinates(file);
+        } catch {
+          gpsReadFailures += 1;
+        }
+        photos.push({
+          id: createPhotoId(),
+          dataUrl: await resizeImage(file),
+          caption: '',
+          ...(location ? { location } : {}),
+        });
       } catch (error) {
         failed += 1;
         notify(errorMessage(error));
@@ -1021,7 +1086,208 @@ async function addFiles(files: FileList | File[]): Promise<void> {
 
   renderPhotos();
   scheduleSave();
-  if (failed) notify(`${failed} kép nem tölthető be.`);
+  const warnings = [
+    failed ? `${failed} kép nem tölthető be.` : '',
+    gpsReadFailures ? `${gpsReadFailures} kép GPS-metaadata nem olvasható; a fotók betöltődtek.` : '',
+  ].filter(Boolean);
+  if (warnings.length) notify(warnings.join(' '));
+}
+
+function renderCameraPhotos(): void {
+  cameraPhotos.replaceChildren();
+  for (const [index, photo] of photos.entries()) {
+    const item = document.createElement('div');
+    item.className = 'camera-photo';
+    const image = document.createElement('img');
+    image.src = photo.dataUrl;
+    image.alt = `${index + 1}. fotó`;
+    const link = document.createElement('a');
+    link.href = photo.dataUrl;
+    const extension = photo.dataUrl.startsWith('data:image/png;') ? 'png'
+      : photo.dataUrl.startsWith('data:image/webp;') ? 'webp' : 'jpg';
+    link.download = `foto-${index + 1}.${extension}`;
+    link.textContent = `${index + 1}. kép letöltése`;
+    item.append(image, link);
+    cameraPhotos.append(item);
+  }
+}
+
+function stopCamera(): void {
+  cameraGeneration += 1;
+  cameraStream?.getTracks().forEach((track) => track.stop());
+  cameraStream = null;
+  cameraPreview.srcObject = null;
+  capturePhotoButton.disabled = true;
+  if (cameraWakeLock) {
+    void cameraWakeLock.release().catch((error: unknown) => {
+      console.error('A képernyő ébren tartása nem kapcsolható ki:', error);
+    });
+    cameraWakeLock = null;
+  }
+}
+
+async function startCamera(): Promise<void> {
+  stopCamera();
+  const generation = cameraGeneration;
+  restartCameraButton.hidden = true;
+  cameraStatus.textContent = 'A kamera indítása…';
+  if (!navigator.mediaDevices?.getUserMedia) {
+    cameraStatus.textContent = 'A kamera nem érhető el. Használj HTTPS-kapcsolatot és kamerát támogató böngészőt.';
+    restartCameraButton.hidden = false;
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
+    if (generation !== cameraGeneration || !cameraDialog.open || document.hidden) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    cameraStream = stream;
+    cameraPreview.srcObject = stream;
+    await cameraPreview.play();
+    if (generation !== cameraGeneration || !cameraDialog.open || document.hidden) return;
+    stream.getVideoTracks().forEach((track) => track.addEventListener('ended', () => {
+      if (cameraStream !== stream) return;
+      stopCamera();
+      cameraStatus.textContent = 'A kamera leállt. Indítsd újra a folytatáshoz.';
+      restartCameraButton.hidden = false;
+    }));
+    capturePhotoButton.disabled = false;
+    cameraStatus.textContent = `${photos.length} fotó a listában.`;
+    if ('wakeLock' in navigator) {
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (generation !== cameraGeneration || !cameraDialog.open || document.hidden) {
+          await lock.release();
+        } else {
+          cameraWakeLock = lock;
+          lock.addEventListener('release', () => {
+            if (cameraWakeLock === lock) cameraWakeLock = null;
+          });
+        }
+      } catch {
+        cameraStatus.textContent += ' A képernyő ébren tartása nem érhető el.';
+      }
+    } else {
+      cameraStatus.textContent += ' A képernyő ébren tartása nem támogatott.';
+    }
+  } catch (error) {
+    if (generation !== cameraGeneration) return;
+    stopCamera();
+    cameraStatus.textContent = `A kamera nem indítható. Ellenőrizd a jogosultságot és az eszközt: ${errorMessage(error)}`;
+    restartCameraButton.hidden = false;
+  }
+}
+
+function captureCameraPhoto(): void {
+  if (!cameraStream || !cameraPreview.videoWidth || !cameraPreview.videoHeight) {
+    cameraStatus.textContent = 'A kamera még nem áll készen a fotózásra.';
+    return;
+  }
+  if (photos.length >= 150) {
+    cameraStatus.textContent = 'A munkamenet legfeljebb 150 fotót tartalmazhat.';
+    return;
+  }
+  try {
+    const width = cameraPreview.videoWidth;
+    const height = cameraPreview.videoHeight;
+    const ratio = Math.min(1, 1800 / width, 1200 / height);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('A böngésző nem tudja feldolgozni a képet.');
+    context.drawImage(cameraPreview, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    canvas.width = 0;
+    canvas.height = 0;
+    photos.push({ id: createPhotoId(), dataUrl, caption: '' });
+    renderPhotos();
+    scheduleSave();
+    cameraStatus.textContent = `${photos.length} fotó a listában.`;
+  } catch (error) {
+    cameraStatus.textContent = `A fotó nem készült el: ${errorMessage(error)}`;
+  }
+}
+
+async function checkRequiredPhotos(): Promise<void> {
+  if (requiredCheckController) return;
+  const targets = photos.map(({ id, dataUrl }) => ({ id, dataUrl }));
+  if (!targets.length) {
+    requiredCheckStatus.textContent = 'Nincs ellenőrizhető fotó.';
+    return;
+  }
+  if (!window.confirm(
+    `A villanyóra ellenőrzése fizetős OpenAI-szolgáltatást használ.\n\n` +
+    `Legfeljebb ${targets.length} kép tömörített másolatát továbbítjuk az OpenAI-nak. ` +
+    `Címet és helyrajzi számot nem küldünk. Folytatod?`,
+  )) {
+    requiredCheckStatus.textContent = 'Az ellenőrzés nem indult el.';
+    return;
+  }
+
+  const controller = new AbortController();
+  lastCheckedPhotoIds = null;
+  requiredCheckController = controller;
+  checkRequiredButton.disabled = true;
+  cancelRequiredButton.hidden = false;
+  let found = false;
+  try {
+    for (const [index, target] of targets.entries()) {
+      requiredCheckStatus.textContent = `Villanyóra ellenőrzése: ${index + 1} / ${targets.length}`;
+      const image = await prepareImage(target.dataUrl, 300_000, 1280);
+      if (controller.signal.aborted) throw new DOMException('Megszakítva', 'AbortError');
+      const requestController = new AbortController();
+      const abortRequest = () => requestController.abort();
+      controller.signal.addEventListener('abort', abortRequest, { once: true });
+      const timeout = window.setTimeout(abortRequest, 45_000);
+      let response: Response;
+      let result: unknown;
+      try {
+        response = await fetch('/.netlify/functions/suggest-label', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: image.dataUrl, labels: ['Villanyóra'] }),
+          signal: requestController.signal,
+        });
+        result = await response.json();
+      } finally {
+        window.clearTimeout(timeout);
+        controller.signal.removeEventListener('abort', abortRequest);
+      }
+      if (!response.ok) {
+        throw new Error(result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
+          ? result.error : `Az ellenőrzés sikertelen (HTTP ${response.status}).`);
+      }
+      if (!result || typeof result !== 'object' || !('label' in result) ||
+        (result.label !== null && result.label !== 'Villanyóra')) {
+        throw new Error('Az ellenőrzés érvénytelen választ adott.');
+      }
+      if (result.label === 'Villanyóra') {
+        found = true;
+        break;
+      }
+    }
+    const changed = targets.length !== photos.length ||
+      targets.some((target, index) => photos[index]?.id !== target.id);
+    requiredCheckStatus.textContent = (found
+      ? 'Az AI szerint valószínűleg látható villanyóra. Ellenőrizd az eredményt.'
+      : 'Az AI nem tudta igazolni, hogy villanyóra látható. Ellenőrizd a képeket.') +
+      (changed ? ' A fotólista időközben változott; indítsd újra az ellenőrzést.' : '');
+    if (!changed) lastCheckedPhotoIds = targets.map((target) => target.id);
+    if (!found && !changed) requiredPhotoToast.hidden = false;
+  } catch (error) {
+    requiredCheckStatus.textContent = controller.signal.aborted
+      ? 'Az ellenőrzés megszakadt; nincs eredmény. Újraindítható.'
+      : `Az ellenőrzés nem sikerült; nincs eredmény: ${errorMessage(error)}`;
+  } finally {
+    requiredCheckController = null;
+    checkRequiredButton.disabled = false;
+    cancelRequiredButton.hidden = true;
+  }
 }
 
 async function suggestCaptions(): Promise<void> {
@@ -1200,6 +1466,7 @@ async function importSessionFile(file: File): Promise<void> {
   if (file.size > 200_000_000) throw new Error('A munkafájl túl nagy.');
 
   const session = safeSession(JSON.parse(await file.text()));
+  clearHrszCandidates();
   addressInput.value = session.address;
   hrszInput.value = session.hrsz;
   photos = session.photos;
@@ -1212,6 +1479,7 @@ async function importSessionFile(file: File): Promise<void> {
 }
 
 async function restoreLocalState(): Promise<void> {
+  clearHrszCandidates();
   try {
     customLabels = loadCustomLabels();
   } catch (error) {
@@ -1247,6 +1515,36 @@ async function restoreLocalState(): Promise<void> {
 }
 
 byId('pickPhotos').addEventListener('click', () => photoInput.click());
+openCameraButton.addEventListener('click', () => {
+  openDialog(cameraDialog);
+  renderCameraPhotos();
+  void startCamera();
+});
+byId('closeCamera').addEventListener('click', () => {
+  stopCamera();
+  cameraDialog.close();
+});
+byId('finishCamera').addEventListener('click', () => {
+  stopCamera();
+  cameraDialog.close();
+  void checkRequiredPhotos();
+});
+capturePhotoButton.addEventListener('click', captureCameraPhoto);
+restartCameraButton.addEventListener('click', () => { void startCamera(); });
+checkRequiredButton.addEventListener('click', () => { void checkRequiredPhotos(); });
+cancelRequiredButton.addEventListener('click', () => requiredCheckController?.abort());
+cameraDialog.addEventListener('cancel', stopCamera);
+cameraDialog.addEventListener('close', () => {
+  if (!cameraDialog.open) stopCamera();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!cameraDialog.open) return;
+  if (document.hidden) {
+    stopCamera();
+    cameraStatus.textContent = 'A kamera szünetel. Visszatérés után indítsd újra.';
+    restartCameraButton.hidden = false;
+  }
+});
 togglePhotoUploadButton.addEventListener('click', () => {
   photoUploadExpanded = !photoUploadExpanded;
   renderPhotoUploadSection();
@@ -1256,6 +1554,211 @@ photoInput.addEventListener('change', async () => {
   if (photoInput.files) await addFiles(photoInput.files);
   photoInput.value = '';
 });
+
+function updateLocationButtons(): void {
+  const geotaggedCount = photos.filter((photo) => photo.location).length;
+  const isBusy = resolvingLocation || resolvingAddressHrsz;
+  useCurrentLocationButton.disabled = isBusy;
+  useCurrentLocationButton.textContent = isBusy
+    ? resolvingAddressHrsz
+      ? 'HRSZ frissítése…'
+      : 'Cím és HRSZ lekérése…'
+    : 'Aktuális GPS-hely';
+  usePhotoLocationButton.disabled = isBusy || geotaggedCount === 0;
+  usePhotoLocationButton.textContent = geotaggedCount
+    ? isBusy
+      ? 'Cím lekérése…'
+      : `Fotó GPS-e (${geotaggedCount})`
+    : 'Fotó GPS-e';
+}
+
+async function setAddressFromCoordinates(
+  getCoordinates: () => Promise<Coordinates>,
+): Promise<void> {
+  if (resolvingLocation || resolvingAddressHrsz) return;
+  resolvingLocation = true;
+  const generation = ++addressLookupGeneration;
+  updateLocationButtons();
+  try {
+    const coordinates = await getCoordinates();
+    const address = await reverseGeocode(coordinates);
+    if (generation !== addressLookupGeneration) return;
+    if (
+      addressInput.value.trim() &&
+      addressInput.value.trim() !== address &&
+      !window.confirm('A GPS alapján talált cím lecserélje a jelenlegi címet?')
+    ) {
+      return;
+    }
+    addressInput.value = address;
+    addressInput.dispatchEvent(new Event('input', { bubbles: true }));
+    const accuracyMessage = coordinates.accuracy
+      ? ` GPS-pontosság: kb. ${Math.ceil(coordinates.accuracy)} m.`
+      : '';
+    notify(`A GPS alapján címjavaslat készült.${accuracyMessage} Ellenőrizd a címet.`);
+  } catch (error) {
+    notify(errorMessage(error));
+  } finally {
+    resolvingLocation = false;
+    updateLocationButtons();
+  }
+}
+
+useCurrentLocationButton.addEventListener('click', () => {
+  void setPropertyDetailsFromCurrentLocation();
+});
+usePhotoLocationButton.addEventListener('click', () => {
+  const location = photos.find((photo) => photo.location)?.location;
+  if (!location) return;
+  if (
+    photos.filter((photo) => photo.location).length > 1 &&
+    !window.confirm('Több fotó tartalmaz GPS-adatot. Az első GPS-es fotó helyét használjam?')
+  ) {
+    return;
+  }
+  void setAddressFromCoordinates(async () => location);
+});
+
+function applyHrszCandidate(candidate: HrszCandidate, showNotification = true): boolean {
+  if (
+    hrszInput.value.trim() &&
+    hrszInput.value.trim() !== candidate.hrsz &&
+    !window.confirm('A GPS alapján talált helyrajzi szám lecserélje a jelenlegi értéket?')
+  ) {
+    return false;
+  }
+  hrszInput.value = candidate.hrsz;
+  hrszInput.dispatchEvent(new Event('input', { bubbles: true }));
+  hrszCandidatesSelect.hidden = true;
+  if (showNotification) {
+    notify(
+      `HRSZ-javaslat: ${candidate.hrsz} (${candidate.telepules}, ${candidate.fekves}); ` +
+      `${hrszLookupSource === 'GPS' ? `GPS-pontosság: kb. ${hrszGpsAccuracy} m.` : 'A cím alapján.'} ` +
+      'Ellenőrizd az adatot.',
+    );
+  }
+  return true;
+}
+
+function clearHrszCandidates(): void {
+  hrszCandidates = [];
+  hrszCandidatesSelect.replaceChildren();
+  hrszCandidatesSelect.hidden = true;
+}
+
+function showHrszCandidates(candidates: HrszCandidate[]): void {
+  hrszCandidates = candidates;
+  hrszCandidatesSelect.replaceChildren(
+    new Option('Több találat – válassz…', ''),
+    ...candidates.map((candidate, index) => {
+      const option = new Option(
+        `${candidate.hrsz} · ${candidate.telepules} · ${candidate.fekves}`,
+        String(index),
+      );
+      return option;
+    }),
+  );
+  hrszCandidatesSelect.value = '';
+  hrszCandidatesSelect.hidden = false;
+}
+
+hrszCandidatesSelect.addEventListener('change', () => {
+  if (!hrszCandidatesSelect.value.trim()) return;
+  const index = Number(hrszCandidatesSelect.value);
+  if (!Number.isInteger(index) || index < 0) return;
+  const candidate = hrszCandidates[index];
+  if (candidate) applyHrszCandidate(candidate);
+});
+
+async function refreshHrszFromAddress(address: string, generation: number): Promise<void> {
+  if (!address.trim()) return;
+  resolvingAddressHrsz = true;
+  hrszLookupSource = 'cím';
+  hrszGpsAccuracy = 0;
+  clearHrszCandidates();
+  updateLocationButtons();
+  try {
+    const coordinates = await geocodeAddress(address);
+    if (generation !== addressLookupGeneration || addressInput.value.trim() !== address) return;
+    const candidates = await lookupHrsz(coordinates);
+    if (generation !== addressLookupGeneration || addressInput.value.trim() !== address) return;
+    if (candidates.length === 1) {
+      if (applyHrszCandidate(candidates[0], false)) {
+        notify(`A cím alapján HRSZ-javaslat: ${candidates[0].hrsz}. Ellenőrizd az adatot.`);
+      }
+    } else {
+      showHrszCandidates(candidates);
+      notify(`${candidates.length} HRSZ-találat a cím alapján; válassz közülük.`);
+    }
+  } catch (error) {
+    if (generation === addressLookupGeneration) {
+      notify(`A cím alapján nem sikerült frissíteni a HRSZ-t: ${errorMessage(error)}`);
+    }
+  } finally {
+    if (generation === addressLookupGeneration) {
+      resolvingAddressHrsz = false;
+      updateLocationButtons();
+    }
+  }
+}
+
+async function setPropertyDetailsFromCurrentLocation(): Promise<void> {
+  if (resolvingLocation || resolvingAddressHrsz) return;
+  resolvingLocation = true;
+  const generation = ++addressLookupGeneration;
+  hrszLookupSource = 'GPS';
+  clearHrszCandidates();
+  updateLocationButtons();
+  try {
+    const coordinates = await getCurrentCoordinates();
+    hrszGpsAccuracy = Math.ceil(coordinates.accuracy ?? 0);
+    const [addressResult, hrszResult] = await Promise.allSettled([
+      reverseGeocode(coordinates),
+      lookupHrsz(coordinates),
+    ]);
+    if (generation !== addressLookupGeneration) return;
+    const messages: string[] = [];
+
+    if (addressResult.status === 'fulfilled') {
+      if (
+        !addressInput.value.trim() ||
+        addressInput.value.trim() === addressResult.value ||
+        window.confirm('A GPS alapján talált cím lecserélje a jelenlegi címet?')
+      ) {
+        addressInput.value = addressResult.value;
+        addressInput.dispatchEvent(new Event('input', { bubbles: true }));
+        messages.push('A cím frissült.');
+      } else {
+        messages.push('A jelenlegi cím megmaradt.');
+      }
+    } else {
+      messages.push(`A cím nem tölthető be: ${errorMessage(addressResult.reason)}`);
+    }
+
+    if (hrszResult.status === 'fulfilled') {
+      if (hrszResult.value.length === 1) {
+        messages.push(
+          applyHrszCandidate(hrszResult.value[0], false)
+            ? `HRSZ-javaslat: ${hrszResult.value[0].hrsz}.`
+            : 'A jelenlegi helyrajzi szám megmaradt.',
+        );
+      } else {
+        showHrszCandidates(hrszResult.value);
+        messages.push(`${hrszResult.value.length} HRSZ-találat; válassz közülük.`);
+      }
+    } else {
+      messages.push(`A HRSZ nem tölthető be: ${errorMessage(hrszResult.reason)}`);
+    }
+
+    const accuracyMessage = `GPS-pontosság: kb. ${hrszGpsAccuracy} m.`;
+    notify(`${messages.join(' ')} ${accuracyMessage} Ellenőrizd a javaslatokat.`);
+  } catch (error) {
+    notify(errorMessage(error));
+  } finally {
+    resolvingLocation = false;
+    updateLocationButtons();
+  }
+}
 
 dropZone.addEventListener('dragover', (event) => {
   event.preventDefault();
@@ -1351,6 +1854,7 @@ newWorkButton.addEventListener('click', async () => {
   if (!confirmed) return;
 
   window.clearTimeout(saveTimer);
+  clearHrszCandidates();
   addressInput.value = '';
   hrszInput.value = '';
   photoInput.value = '';
@@ -1516,16 +2020,26 @@ byId('resetTemplate').addEventListener('click', () => {
   notify(`${name} sablon visszaállítva.`);
 });
 
-[orderDialog, previewDialog, labelsDialog, templatesDialog].forEach((dialog) => {
+[orderDialog, previewDialog, labelsDialog, templatesDialog, cameraDialog].forEach((dialog) => {
   dialog.addEventListener('close', unlockPageScroll);
 });
 orderDialog.addEventListener('close', finishOrderDrag);
 
 addressInput.addEventListener('input', () => {
+  addressLookupGeneration += 1;
+  resolvingAddressHrsz = false;
+  updateLocationButtons();
   updateStatus();
   scheduleSave();
 });
+addressInput.addEventListener('change', () => {
+  const address = addressInput.value.trim();
+  if (!address) return;
+  const generation = ++addressLookupGeneration;
+  void refreshHrszFromAddress(address, generation);
+});
 hrszInput.addEventListener('input', () => {
+  clearHrszCandidates();
   updateStatus();
   scheduleSave();
 });
@@ -1587,4 +2101,8 @@ if (new URLSearchParams(window.location.search).has('loading-demo')) {
   }, 700);
 }
 
-void restoreLocalState();
+void restoreLocalState().then(() => {
+  openCameraButton.disabled = false;
+}).catch((error: unknown) => {
+  notify(`A munkamenet nem állítható helyre: ${errorMessage(error)}`);
+});

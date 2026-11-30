@@ -61,8 +61,13 @@
     <section>
       <h2>1. Adatok és fotók</h2>
       <ol>
-        <li>Add meg az ingatlan címét és helyrajzi számát.</li>
+        <li>Az <strong>Aktuális GPS-hely</strong> gomb egy GPS-mérésből tölti ki a címjavaslatot, és kéri le a helyrajzi számot. Ha kézzel módosítod a címet, a mező elhagyásakor a rendszer a cím alapján is frissíti a HRSZ-javaslatot. Több HRSZ-találat esetén válaszd ki a megfelelőt. A <strong>Fotó GPS-e</strong> gomb az első GPS-adatot tartalmazó kép helyét használja címjavaslathoz. A fotó GPS-adata csak akkor érhető el, ha a kamera helymeghatározása be volt kapcsolva a kép készítésekor, és a metaadat megmaradt.</li>
+        <li>A GPS-hely keresése legfeljebb 8 másodpercig gyűjti a méréseket, és a legpontosabbat használja; 10 méteren belüli mérésnél azonnal továbblép. A cím- és HRSZ-lekérés kevésbé pontos méréssel is lefut, a tényleges pontosságot az alkalmazás jelzi. Kézi címfrissítéskor a beírt címet az OpenStreetMap geokódolja, majd a koordináta alapján a Lechner keresi a HRSZ-t. A fotó EXIF-helyadatait a készülék nem tudja pontosítani. A kapott címet és helyrajzi számot ellenőrizd; a címfeloldás pontatlan vagy hiányzó lehet, és társasházi albetétet a HRSZ-kereső nem feltétlenül ad meg.</li>
         <li>Húzd a képeket a feltöltőmezőre, vagy kattints a mezőre a kiválasztáshoz.</li>
+        <li>A <strong>Sorozatfotózás</strong> gombbal kamerajogosultság után egymás után készíthetsz képeket a fotólistába. A <strong>Bezárás</strong> megőrzi a képeket; a kamera újra megnyitható. Háttérbe kerülés vagy képernyőzár után szükség esetén indítsd újra a kamerát. Biztonságos HTTPS-kapcsolat szükséges; a képernyő ébren tartása böngészőfüggő.</li>
+        <li>A kameranézetben a képeket egyenként letöltheted. A böngésző dönti el a mentés helyét; a telefon galériájába nem kerülnek automatikusan, és az alkalmazáson belül készült képek nem tartalmaznak GPS-metaadatot.</li>
+        <li>A <strong>Kész</strong> leállítja a kamerát és külön megerősítést kér az OpenAI fizetős villanyóra-ellenőrzéséhez. Az ellenőrzés a teljes fotólistából tömörített képmásolatokat továbbít, de címet és helyrajzi számot nem. Az eredmény tájékoztató, tévedhet; a nem igazolt találat nem bizonyítja a hiányt. Elutasítás, megszakítás vagy hiba esetén a képek megmaradnak, az ellenőrzés a <strong>Villanyóra ellenőrzése</strong> gombbal újraindítható.</li>
+        <li>Ha a teljes, változatlan fotólista ellenőrzése nem igazolja a kötelező villanyóraképet, piros figyelmeztetés jelenik meg. Ez nem tűnik el automatikusan: csak a <strong>Tudomásul vettem</strong> gombbal zárható be. A jóváhagyás nem igazolja a kép meglétét. Technikai hiba vagy megszakított ellenőrzés nem számít hiányzó képnek.</li>
         <li>Várd meg, amíg a képfeldolgozás számlálója befejeződik.</li>
         <li>A <strong>Képek feltöltése</strong> szekció az első képek betöltése után automatikusan összecsukódik. A fejléc <strong>Kinyitás/Összecsukás</strong> gombjával bármikor megjelenítheted vagy elrejtheted a drag & drop mezőt. Összecsukott állapotban a szekció bármely pontjára kattintva kinyithatod. A gomb billentyűzettel, Enterrel vagy szóközzel is működik.</li>
         <li>Az összes kép törlésekor a feltöltőszekció automatikusan újra kinyílik.</li>
@@ -139,7 +144,7 @@
         <li>Az első sikeres betöltés után az alkalmazás internet nélkül is használható.</li>
       </ul>
       <p class="note">A fotók és az ingatlanadatok az eszközön maradnak, az alkalmazás nem tölti fel őket szerverre.</p>
-      <p class="note">Kivétel: az <strong>AI javaslat → OpenAI (fizetős)</strong> kiválasztása és a figyelmeztetés jóváhagyása után az üres feliratú képek tömörített másolatai az OpenAI szolgáltatásához kerülnek elemzésre. Ehhez internetkapcsolat és a szolgáltatás üzemeltetője által konfigurált API-kulcs szükséges.</p>
+      <p class="note">Kivétel: a külön jóváhagyott <strong>AI javaslat</strong> az üres feliratú képek, a <strong>Villanyóra ellenőrzése</strong> pedig a teljes fotólista képeinek tömörített másolatait továbbítja az OpenAI-nak. Mindkettőhöz internetkapcsolat és a szolgáltatás üzemeltetője által konfigurált API-kulcs szükséges.</p>
     </section>
 
     <section>

@@ -40,12 +40,99 @@ function localSuggestionFunction(apiKey: string): Plugin {
   };
 }
 
+function localReverseGeocodeFunction(): Plugin {
+  return {
+    name: 'local-reverse-geocode-function',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/api/reverse-geocode', (request, response) => {
+        void (async () => {
+          try {
+            const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+            const { default: handler } = await server.ssrLoadModule('/netlify/functions/reverse-geocode.ts');
+            const result: Response = await handler(new Request(requestUrl, {
+              method: request.method ?? 'GET',
+            }));
+            response.statusCode = result.status;
+            result.headers.forEach((value, name) => response.setHeader(name, value));
+            response.end(await result.text());
+          } catch (error) {
+            console.error('A helyi GPS-címfeloldó végpont hibája:', error);
+            response.statusCode = 500;
+            response.setHeader('Content-Type', 'application/json; charset=utf-8');
+            response.end(JSON.stringify({ error: 'A helyi GPS-címfeloldó végpont hibája.' }));
+          }
+        })();
+      });
+    },
+  };
+}
+
+function localHrszFunction(): Plugin {
+  return {
+    name: 'local-hrsz-function',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/api/lookup-hrsz', (request, response) => {
+        void (async () => {
+          try {
+            const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+            const { default: handler } = await server.ssrLoadModule('/netlify/functions/lookup-hrsz.ts');
+            const result: Response = await handler(new Request(requestUrl, {
+              method: request.method ?? 'GET',
+            }));
+            response.statusCode = result.status;
+            result.headers.forEach((value, name) => response.setHeader(name, value));
+            response.end(await result.text());
+          } catch (error) {
+            console.error('A helyi HRSZ-kereső végpont hibája:', error);
+            response.statusCode = 500;
+            response.setHeader('Content-Type', 'application/json; charset=utf-8');
+            response.end(JSON.stringify({ error: 'A helyi HRSZ-kereső végpont hibája.' }));
+          }
+        })();
+      });
+    },
+  };
+}
+
+function localAddressGeocodingFunction(): Plugin {
+  return {
+    name: 'local-address-geocoding-function',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/api/geocode-address', (request, response) => {
+        void (async () => {
+          try {
+            const requestUrl = new URL(request.url ?? '/', 'http://localhost');
+            const { default: handler } = await server.ssrLoadModule('/netlify/functions/geocode-address.ts');
+            const result: Response = await handler(new Request(requestUrl, {
+              method: request.method ?? 'GET',
+            }));
+            response.statusCode = result.status;
+            result.headers.forEach((value, name) => response.setHeader(name, value));
+            response.end(await result.text());
+          } catch (error) {
+            console.error('A helyi címfeloldó végpont hibája:', error);
+            response.statusCode = 500;
+            response.setHeader('Content-Type', 'application/json; charset=utf-8');
+            response.end(JSON.stringify({ error: 'A helyi címfeloldó végpont hibája.' }));
+          }
+        })();
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'OPENAI_');
   return {
     base: '/',
     plugins: [
       localSuggestionFunction(env.OPENAI_API_KEY ?? ''),
+      localReverseGeocodeFunction(),
+      localHrszFunction(),
+      localAddressGeocodingFunction(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],

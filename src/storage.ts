@@ -8,6 +8,10 @@ export interface StoredPhoto {
   id: string;
   dataUrl: string;
   caption: string;
+  location?: {
+    latitude: number;
+    longitude: number;
+  };
 }
 
 export interface SessionData {
