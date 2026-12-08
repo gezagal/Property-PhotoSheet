@@ -9,6 +9,8 @@ Felhasználói leírás: [`public/user-guide.html`](public/user-guide.html)
 
 Kiadási előzmények: [`CHANGELOG.md`](CHANGELOG.md)
 
+API-leíró: [`documentation/openapi.yaml`](documentation/openapi.yaml)
+
 ## Funkciók
 
 - több kép betöltése, Windowsos drag & drop vagy közvetlen fényképezés;
@@ -34,6 +36,24 @@ Kiadási előzmények: [`CHANGELOG.md`](CHANGELOG.md)
 - telepíthető és offline használható PWA;
 - az explicit megerősített AI-kérések, GPS-címkeresés és HRSZ-lekérés kivételével az adatok és fotók az eszközön maradnak.
 
+## Értékbecslési adatlap (POC) – `/propertyDataSheet`
+
+Külön aloldal privát (nem banki) értékbecslési munkákhoz. Helyi fejlesztésnél:
+`http://localhost:5173/propertyDataSheet/`.
+
+- adatrögzítés fülekre bontva: megbízás és értékelő, ingatlan, épület, helyiséglista, piaci összehasonlítás,
+  hozamszámítás, költségalapú módszer, összesítés és mellékletek;
+- a számítások a piaci összehasonlító Excel-munkafüzet képleteit követik (redukált terület,
+  fajlagos árak, korrekciós szorzók, kerekítések, direkt tőkésítés, súlyozott forgalmi érték);
+  a költségalapú módszer a telek-összehasonlítás és az avult felépítmény-érték képletét használja;
+- élő eredménysáv, a ±30 %-on túli korrekciók figyelmeztetéssel;
+- a fotólap aktuális munkájának fotói és címadatai átvehetők, illetve PhotoSheet JSON is importálható;
+- nyomtatható, A4-es értékbecslés (bizonyítvány, alapadatok, ismertetés, módszertan, számítások,
+  mellékletek) böngészős nyomtatással vagy PDF-be mentéssel;
+- automatikus helyi mentés IndexedDB-be, JSON mentés és megnyitás, anonimizált mintamunka.
+
+Az adatok csak a böngészőben tárolódnak; az aloldal nem hív külső szolgáltatást.
+
 ## Helyi fejlesztés
 
 Követelmény: Node.js 22 vagy újabb és pnpm 10.
@@ -49,6 +69,50 @@ Production build és helyi előnézet:
 pnpm build
 pnpm preview
 ```
+
+### Helyi automatizálási próba
+
+Az automatizálási felület csak külön bekapcsolva, Vite fejlesztői módban és
+`127.0.0.1` címen érhető el. Nem része a production buildnek. PowerShellben:
+
+```powershell
+$env:VITE_PHOTOSHEET_AUTOMATION = '1'
+pnpm dev --host 127.0.0.1 --port 5199 --strictPort
+```
+
+Használj külön, üres böngészőprofilt, és nyisd meg a
+`http://127.0.0.1:5199/` címet. A böngészőprofil helyi adatai az
+alkalmazáséval közösek: a kísérlet felülírhatja az adott origin munkáját.
+A szervert ne tedd elérhetővé az interneten vagy más gépek számára. A felület
+nem hitelesítési vagy biztonsági határ az ugyanazon oldalon futó kód,
+böngészőbővítmények és a böngészőt vezérlő helyi folyamatok ellen.
+Leállítás után a kapcsolót az adott PowerShell-folyamatban a
+`Remove-Item Env:\VITE_PHOTOSHEET_AUTOMATION` paranccsal lehet törölni.
+
+Playwrightban várd meg, amíg a `window.photoSheetAutomation` megjelenik.
+A következő műveletek állnak rendelkezésre:
+
+- `getState()`: cím, HRSZ és a fotók `id`, nullától induló `index` és `caption`
+  adatai, képbájtok nélkül.
+- `setPropertyDetails(address, hrsz)`: mezők beállítása automatikus cím- és
+  HRSZ-keresés indítása nélkül.
+- Képekhez használd a `#photoInput` elemen a Playwright `setInputFiles()` hívását.
+  A `getImportProgress()` visszaadja a `status`, `total`, `processed`,
+  `succeeded`, `failed` és `items` mezőket. Az elemekben a bemeneti `index`,
+  fájlnév, `status`, siker esetén `photoId`, hiba esetén `error`, GPS-olvasási
+  probléma esetén `warning` található. A végállapot `completed`; a hibás képeket
+  külön kell újra beküldeni. Egyszerre egy import futhat, és a próbában a
+  munkafájl visszaolvashatósága miatt összesen legfeljebb 150 kép fogadható.
+- `setCaption(id, caption)` és `setPhotoOrder(ids)`: felirat megadása, illetve
+  a teljes fotólista átrendezése stabil azonosítók alapján.
+- `await flush()`: az aktuális munka helyi mentésének megvárása;
+  `downloadJson()` és `await downloadPdf()`: böngészős letöltés indítása.
+  A letöltési esemény figyelését a hívás előtt kell elindítani.
+
+A módosító és mentési hívások import közben hibát jeleznek. A PDF és a JSON a
+szokásos validációt és fájlformátumot használja. Az API nem indít AI-kérést,
+és nem továbbítja a képeket a telefonról: a fájlok eljuttatása az otthoni
+géphez és az eredmény továbbítása a Codex-feladat külön feladata.
 
 ## PWA telepítés
 

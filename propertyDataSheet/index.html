@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#234b34">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="/icon.svg">
+  <title>Értékbecslési adatlap (POC)</title>
+  <style id="reportPageStyle"></style>
+</head>
+<body>
+<main class="ds-app">
+  <header class="ds-header">
+    <div>
+      <span class="eyebrow">Property PhotoSheet · privát munkák</span>
+      <h1>Értékbecslési adatlap <span class="badge">POC</span></h1>
+      <p>Adatrögzítés, piaci összehasonlító, hozam- és költségalapú számítás, nyomtatható értékbecslés. Minden adat csak ebben a böngészőben tárolódik.</p>
+    </div>
+    <nav class="header-links">
+      <a class="btn light" href="/">← Fotólap</a>
+    </nav>
+  </header>
+
+  <section class="ds-toolbar" aria-label="Műveletek">
+    <button id="newSheet" class="btn danger" type="button">＋ Új munka</button>
+    <button id="loadSample" class="btn outline" type="button">Minta betöltése</button>
+    <button id="openJson" class="btn outline" type="button">📂 Megnyitás</button>
+    <button id="saveJson" class="btn outline" type="button">💾 Mentés (JSON)</button>
+    <input id="jsonInput" type="file" accept=".json,application/json" hidden>
+    <span class="spacer"></span>
+    <button id="previewReport" class="btn outline" type="button">👁 Előnézet</button>
+    <button id="printReport" class="btn dark" type="button">🖨 Nyomtatás / PDF</button>
+  </section>
+
+  <section class="ds-summary" aria-label="Eredmények">
+    <div><span>Redukált terület (m²)</span><strong data-out="rooms.reduced"></strong></div>
+    <div><span>Piaci érték</span><strong data-out="summary.market.value"></strong></div>
+    <div><span>Hozamérték</span><strong data-out="summary.income.value"></strong></div>
+    <div><span>Költségalapú érték</span><strong data-out="summary.cost.value"></strong></div>
+    <div><span>Súlyok</span><strong data-out="summary.weightSum"></strong></div>
+    <div class="final"><span>Forgalmi érték</span><strong data-out="summary.final"></strong></div>
+  </section>
+
+  <nav id="tabs" class="ds-tabs" role="tablist" aria-label="Adatlap részei"></nav>
+  <div id="panel" class="ds-panel" role="tabpanel"></div>
+  <p id="status" class="ds-status" role="status" aria-live="polite"></p>
+</main>
+
+<div class="preview-toolbar">
+  <strong>Értékbecslés előnézete</strong>
+  <span class="spacer"></span>
+  <button id="closePreview" class="btn light" type="button">← Vissza a szerkesztéshez</button>
+  <button id="printFromPreview" class="btn dark" type="button">🖨 Nyomtatás / PDF</button>
+</div>
+<article id="report" class="report"></article>
+
+<datalist id="adjustmentList"><option>hasonló</option><option>jobb</option><option>rosszabb</option><option>kedvezőbb</option><option>kedvezőtlenebb</option><option>nagyobb</option><option>kisebb</option></datalist>
+<datalist id="dealList"><option>kínálat</option><option>adásvétel</option></datalist>
+<datalist id="conditionList"><option>újszerű</option><option>jó</option><option>közepes</option><option>gyenge</option><option>felújítandó</option><option>bontandó</option></datalist>
+<datalist id="qualityList"><option>új építés</option><option>újszerű</option><option>jó</option><option>közepes</option><option>gyenge</option><option>bontandó</option></datalist>
+<datalist id="levelList"><option>pince</option><option>földszint</option><option>emelet</option><option>tetőtér</option></datalist>
+<datalist id="zoneList"><option>Belterület</option><option>Külterület</option><option>Zártkert</option></datalist>
+<datalist id="buildingTypeList"><option>társasház</option><option>szövetkezeti ház</option><option>családi ház</option><option>egyéb</option></datalist>
+<datalist id="roomList"><option>Előszoba</option><option>Szoba</option><option>Nappali</option><option>Konyha</option><option>Étkező</option><option>Fürdőszoba</option><option>WC</option><option>Kamra</option><option>Közlekedő</option><option>Erkély</option><option>Terasz</option><option>Loggia</option><option>Gardrób</option><option>Tároló</option></datalist>
+
+<script type="module" src="/src/datasheet/main.ts"></script>
+</body>
+</html>

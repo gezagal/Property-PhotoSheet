@@ -32,6 +32,11 @@
   status = 200
 
 [[redirects]]
+  from = "/propertyDataSheet/*"
+  to = "/propertyDataSheet/index.html"
+  status = 200
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

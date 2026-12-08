@@ -1,5 +1,22 @@
 # Változások
 
+## 2.5.0 – 2026-12-08
+
+### Újdonságok
+
+- Új `/propertyDataSheet` aloldal (POC) privát értékbecslési munkák rögzítéséhez: piaci
+  összehasonlító, hozam- és költségalapú számítás, súlyozott forgalmi érték, nyomtatható
+  értékbecslés, helyi mentés és JSON-munkafájl.
+- A képbetöltés képenként követi az eredményt; folyamatban lévő betöltés alatt új betöltés
+  nem indítható.
+
+### Dokumentáció és üzemeltetés
+
+- Helyi automatizálási felület (csak fejlesztői módban, `VITE_PHOTOSHEET_AUTOMATION=1` és
+  `127.0.0.1` esetén) a betöltési állapot, cím, feliratok és sorrend kezeléséhez.
+- OpenAPI-leírás a Netlify Function végpontokhoz (`documentation/openapi.yaml`).
+- A Vite build több oldalas lett; a Netlify és a PWA routing kiszolgálja a `/propertyDataSheet` útvonalat.
+
 ## 2.4.0 – 2026-11-30
 
 ### Újdonságok

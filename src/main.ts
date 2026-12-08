@@ -147,6 +147,24 @@ let cameraWakeLock: WakeLockSentinel | null = null;
 let requiredCheckController: AbortController | null = null;
 let lastCheckedPhotoIds: string[] | null = null;
 
+interface ImportItem {
+  index: number;
+  name: string;
+  status: 'pending' | 'success' | 'error';
+  photoId?: string;
+  error?: string;
+  warning?: string;
+}
+
+interface ImportProgress {
+  status: 'idle' | 'running' | 'completed';
+  total: number;
+  processed: number;
+  items: ImportItem[];
+}
+
+let importProgress: ImportProgress = { status: 'idle', total: 0, processed: 0, items: [] };
+
 const ORDER_AUTO_SCROLL_ZONE = 140;
 const ORDER_AUTO_SCROLL_MAX_SPEED = 22;
 const reducedPhotoMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -1047,8 +1065,35 @@ function resizeImage(file: File): Promise<string> {
 }
 
 async function addFiles(files: FileList | File[]): Promise<void> {
-  const imageFiles = Array.from(files).filter((file) => file.type.startsWith('image/'));
+  if (importProgress.status === 'running') {
+    notify('A képek betöltése már folyamatban van.');
+    return;
+  }
+  const allFiles = Array.from(files);
+  const items: ImportItem[] = allFiles.map((file, index) => ({
+    index, name: file.name, status: 'pending',
+  }));
+  importProgress = { status: 'running', total: allFiles.length, processed: 0, items };
+  const imageFiles = allFiles.flatMap((file, index) => {
+    if (file.type.startsWith('image/')) return [{ file, item: items[index] }];
+    items[index].status = 'error';
+    items[index].error = 'Nem támogatott képfájl.';
+    importProgress.processed += 1;
+    return [];
+  });
+  if (import.meta.env.DEV && import.meta.env.VITE_PHOTOSHEET_AUTOMATION === '1' &&
+    window.location.hostname === '127.0.0.1' && photos.length + imageFiles.length > 150) {
+    imageFiles.forEach(({ item }) => {
+      item.status = 'error';
+      item.error = 'A munkafájl legfeljebb 150 képet tartalmazhat.';
+      importProgress.processed += 1;
+    });
+    importProgress.status = 'completed';
+    notify('A munkafájl legfeljebb 150 képet tartalmazhat.');
+    return;
+  }
   if (!imageFiles.length) {
+    importProgress.status = 'completed';
     notify('Nem található támogatott képfájl.');
     return;
   }
@@ -1058,24 +1103,31 @@ async function addFiles(files: FileList | File[]): Promise<void> {
   showLoadingOverlay(0, imageFiles.length);
 
   try {
-    for (const [index, file] of imageFiles.entries()) {
+    for (const [index, { file, item }] of imageFiles.entries()) {
       try {
         let location: Awaited<ReturnType<typeof readPhotoCoordinates>> = null;
         try {
           location = await readPhotoCoordinates(file);
         } catch {
           gpsReadFailures += 1;
+          item.warning = 'A GPS-metaadat nem olvasható.';
         }
+        const id = createPhotoId();
         photos.push({
-          id: createPhotoId(),
+          id,
           dataUrl: await resizeImage(file),
           caption: '',
           ...(location ? { location } : {}),
         });
+        item.status = 'success';
+        item.photoId = id;
       } catch (error) {
         failed += 1;
+        item.status = 'error';
+        item.error = errorMessage(error);
         notify(errorMessage(error));
       } finally {
+        importProgress.processed += 1;
         showLoadingOverlay(index + 1, imageFiles.length);
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       }
@@ -1086,6 +1138,7 @@ async function addFiles(files: FileList | File[]): Promise<void> {
 
   renderPhotos();
   scheduleSave();
+  importProgress.status = 'completed';
   const warnings = [
     failed ? `${failed} kép nem tölthető be.` : '',
     gpsReadFailures ? `${gpsReadFailures} kép GPS-metaadata nem olvasható; a fotók betöltődtek.` : '',
@@ -2103,6 +2156,91 @@ if (new URLSearchParams(window.location.search).has('loading-demo')) {
 
 void restoreLocalState().then(() => {
   openCameraButton.disabled = false;
+  if (
+    import.meta.env.DEV &&
+    import.meta.env.VITE_PHOTOSHEET_AUTOMATION === '1' &&
+    window.location.hostname === '127.0.0.1'
+  ) {
+    const ensureIdle = (): void => {
+      if (importProgress.status === 'running') throw new Error('A képek betöltése még folyamatban van.');
+    };
+    const automation = {
+      version: 1,
+      getState() {
+        return {
+          address: addressInput.value.trim(),
+          hrsz: hrszInput.value.trim(),
+          photos: photos.map((photo, index) => ({ id: photo.id, index, caption: photo.caption })),
+        };
+      },
+      getImportProgress() {
+        return {
+          ...importProgress,
+          succeeded: importProgress.items.filter((item) => item.status === 'success').length,
+          failed: importProgress.items.filter((item) => item.status === 'error').length,
+          items: importProgress.items.map((item) => ({ ...item })),
+        };
+      },
+      setPropertyDetails(address: string, hrsz: string) {
+        ensureIdle();
+        if (typeof address !== 'string' || address.length > 240 ||
+          typeof hrsz !== 'string' || hrsz.length > 80) {
+          throw new Error('Érvénytelen cím vagy helyrajzi szám.');
+        }
+        addressInput.value = address;
+        hrszInput.value = hrsz;
+        addressInput.dispatchEvent(new Event('input', { bubbles: true }));
+        hrszInput.dispatchEvent(new Event('input', { bubbles: true }));
+      },
+      setCaption(id: string, caption: string) {
+        ensureIdle();
+        if (typeof caption !== 'string' || caption.length > 160) throw new Error('Érvénytelen felirat.');
+        const photo = photos.find((item) => item.id === id);
+        if (!photo) throw new Error('A fotó nem található.');
+        photo.caption = caption;
+        renderPhotos();
+        scheduleSave();
+      },
+      setPhotoOrder(ids: string[]) {
+        ensureIdle();
+        if (!Array.isArray(ids) || ids.length !== photos.length ||
+          new Set(ids).size !== ids.length || new Set(photos.map((photo) => photo.id)).size !== photos.length) {
+          throw new Error('Érvénytelen fotósorrend.');
+        }
+        const byPhotoId = new Map(photos.map((photo) => [photo.id, photo]));
+        const reordered = ids.map((id) => {
+          const photo = byPhotoId.get(id);
+          if (!photo) throw new Error('A fotósorrend ismeretlen azonosítót tartalmaz.');
+          return photo;
+        });
+        photos = reordered;
+        selectedPhotoIds.clear();
+        renderReorderedPhotos();
+        scheduleSave();
+      },
+      async flush() {
+        ensureIdle();
+        window.clearTimeout(saveTimer);
+        await saveLocal(currentSession());
+      },
+      downloadJson() {
+        ensureIdle();
+        validateDetails();
+        const name = `${fileName()}_fotolap.json`;
+        download(new Blob([JSON.stringify(currentSession())], { type: 'application/json' }), name);
+        return name;
+      },
+      async downloadPdf() {
+        ensureIdle();
+        validateDocument();
+        const name = pdfFileName();
+        const document = await buildPdf(currentSession());
+        document.save(name);
+        return name;
+      },
+    };
+    Object.assign(window, { photoSheetAutomation: automation });
+  }
 }).catch((error: unknown) => {
   notify(`A munkamenet nem állítható helyre: ${errorMessage(error)}`);
 });

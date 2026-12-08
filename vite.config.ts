@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -124,11 +125,43 @@ function localAddressGeocodingFunction(): Plugin {
   };
 }
 
+// A /propertyDataSheet útvonalat perjeles alakra irányítja, hogy a Vite a mappa index.html-jét szolgálja ki.
+function propertyDataSheetRoute(): Plugin {
+  const redirect = (request: { url?: string }, response: { statusCode: number; setHeader(name: string, value: string): void; end(): void }, next: () => void) => {
+    const url = request.url ?? '';
+    if (url === '/propertyDataSheet' || url.startsWith('/propertyDataSheet?')) {
+      response.statusCode = 301;
+      response.setHeader('Location', `/propertyDataSheet/${url.slice('/propertyDataSheet'.length)}`);
+      response.end();
+      return;
+    }
+    next();
+  };
+  return {
+    name: 'property-data-sheet-route',
+    configureServer(server) {
+      server.middlewares.use(redirect);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(redirect);
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'OPENAI_');
   return {
     base: '/',
+    build: {
+      rollupOptions: {
+        input: {
+          main: fileURLToPath(new URL('./index.html', import.meta.url)),
+          propertyDataSheet: fileURLToPath(new URL('./propertyDataSheet/index.html', import.meta.url)),
+        },
+      },
+    },
     plugins: [
+      propertyDataSheetRoute(),
       localSuggestionFunction(env.OPENAI_API_KEY ?? ''),
       localReverseGeocodeFunction(),
       localHrszFunction(),
@@ -155,6 +188,7 @@ export default defineConfig(({ mode }) => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ttf,txt}'],
           cleanupOutdatedCaches: true,
+          navigateFallbackDenylist: [/^\/propertyDataSheet/],
         },
       }),
     ],
