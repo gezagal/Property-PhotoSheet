@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Property PhotoSheet API
-  version: 2.5.0
+  version: 2.5.1
   description: |
     A Property PhotoSheet Netlify Function végpontjai.
     Az API jelenleg nem kér kliens-hitelesítést; az OpenAI-végpont

@@ -1,5 +1,12 @@
 # Változások
 
+## 2.5.1 – 2026-12-08
+
+### Javítások
+
+- A telepített PWA service workere a kisbetűs `/propertydatasheet/` címen sem a fotólapot
+  tölti be.
+
 ## 2.5.0 – 2026-12-08
 
 ### Újdonságok

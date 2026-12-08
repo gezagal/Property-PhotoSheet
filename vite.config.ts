@@ -188,7 +188,7 @@ export default defineConfig(({ mode }) => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ttf,txt}'],
           cleanupOutdatedCaches: true,
-          navigateFallbackDenylist: [/^\/propertyDataSheet/],
+          navigateFallbackDenylist: [/^\/propertyDataSheet/i],
         },
       }),
     ],
